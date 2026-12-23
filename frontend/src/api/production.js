@@ -66,6 +66,30 @@ export function deleteProduct(productId) {
   })
 }
 
+export function getProductRecipe(productId) {
+  return requestJson(`/api/products/${productId}/recipe`)
+}
+
+export function saveProductRecipe(productId, payload) {
+  return requestJson(`/api/products/${productId}/recipe`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function setProductRecipeCostTraffic(productId, payload) {
+  return requestJson(`/api/products/${productId}/recipe/cost-traffic`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export function deleteProductRecipe(productId) {
+  return requestJson(`/api/products/${productId}/recipe`, {
+    method: 'DELETE',
+  })
+}
+
 export function saveMachine(payload, machineId) {
   return requestJson(machineId ? `/api/machines/${machineId}` : '/api/machines', {
     method: machineId ? 'PUT' : 'POST',

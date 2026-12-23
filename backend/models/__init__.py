@@ -7,6 +7,8 @@ from backend.models.monthly_product_tonnage import MonthlyProductTonnage
 from backend.models.daily_machine_plan import DailyMachinePlan
 from backend.models.monthly_machine_summary import MonthlyMachineSummary
 from backend.models.monthly_efficiency_summary import MonthlyEfficiencySummary
+from backend.models.product_recipe import ProductRecipe
+from backend.models.product_recipe_item import ProductRecipeItem
 from backend.models.user import UserData
 
 __all__ = [
@@ -21,4 +23,6 @@ __all__ = [
     "DailyMachinePlan",
     "MonthlyMachineSummary",
     "MonthlyEfficiencySummary",
+    "ProductRecipe",
+    "ProductRecipeItem",
 ]

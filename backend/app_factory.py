@@ -16,6 +16,7 @@ from backend.function.production_daily import production_daily_bp
 from backend.function.production_master import production_master_bp
 from backend.function.production_reports import production_reports_bp
 from backend.function.production import production_bp
+from backend.function.system.users import user_management_bp
 from backend.models import Machine, Plant, UserData
 from backend.models.db import db, jwt
 
@@ -34,6 +35,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(login_bp, url_prefix="/api/auth")
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(profile_bp, url_prefix="/api/auth")
+    app.register_blueprint(user_management_bp, url_prefix="/api/admin")
     app.register_blueprint(production_bp, url_prefix="/api/production")
     app.register_blueprint(production_master_bp, url_prefix="/api")
     app.register_blueprint(production_daily_bp, url_prefix="/api")
@@ -67,6 +69,7 @@ def _ensure_default_user(app: Flask) -> None:
             full_name="System Administrator",
             password_hash=generate_password_hash(default_password),
             email="admin@example.com",
+            department="Purchase",
             is_admin=True,
         )
     )

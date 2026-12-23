@@ -25,6 +25,12 @@ class Product(db.Model):
     )
 
     plant = db.relationship("Plant", lazy="joined")
+    recipe = db.relationship(
+        "ProductRecipe",
+        back_populates="product",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
     def to_dict(self):
         return {
@@ -35,6 +41,7 @@ class Product(db.Model):
             "product_class": self.product_class,
             "warehouse_code": self.warehouse_code,
             "is_active": self.is_active,
+            "has_recipe": self.recipe is not None,
             "plant": self.plant.to_dict() if self.plant else None,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,

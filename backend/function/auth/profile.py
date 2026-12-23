@@ -31,6 +31,9 @@ def update_profile(current_user):
     if not full_name:
         return jsonify({"message": "full_name is required"}), 400
 
+    if current_user.is_admin and current_user.username == "admin" and username != "admin":
+        return jsonify({"message": "Primary admin username cannot be changed"}), 400
+
     username_owner = UserData.query.filter_by(username=username).first()
     if username_owner and username_owner.id != current_user.id:
         return jsonify({"message": "Username is already in use"}), 409

@@ -15,8 +15,15 @@ from backend.models import (
     MonthlyMachineSummary,
     Plant,
     Product,
+    ProductRecipe,
+    ProductRecipeItem,
 )
 from backend.models.db import db
+
+RECIPE_DEFAULT_BATCH_SIZE_KG = 2000.0
+RECIPE_DEFAULT_EXCHANGE_RATE = 4.1
+RECIPE_COMPONENT_GROUP_OPTIONS = ("N", "P", "K", "Mgo", "Boron", "Cec", "Om")
+PURCHASE_DEPARTMENT = "Purchase"
 
 
 class ProductionServiceError(Exception):
@@ -324,6 +331,271 @@ def delete_product(product_id: int):
     if MonthlyProductTonnage.query.filter(MonthlyProductTonnage.product_id == product.id).first():
         raise ProductionServiceError("Cannot delete product with existing monthly output data", 409)
     db.session.delete(product)
+    db.session.commit()
+
+
+def _coerce_float(value):
+    if value is None:
+        return None
+    return float(value)
+
+
+def _can_manage_recipe_cost_traffic(current_user) -> bool:
+    return bool(current_user and getattr(current_user, "department", None) == PURCHASE_DEPARTMENT)
+
+
+def _build_recipe_cost_traffic_payload(recipe: ProductRecipe | None, total_cost_per_mt_rm: float, current_user=None):
+    threshold_rm = _coerce_float(
+        recipe.cost_traffic_threshold_rm
+        if recipe is not None
+        else None
+    )
+    if threshold_rm is None:
+        status = "unset"
+    elif total_cost_per_mt_rm > threshold_rm:
+        status = "red"
+    else:
+        status = "green"
+
+    can_manage = _can_manage_recipe_cost_traffic(current_user)
+    return {
+        "status": status,
+        "can_manage": can_manage,
+        "has_threshold": threshold_rm is not None,
+        "threshold_rm": threshold_rm if can_manage else None,
+    }
+
+
+def _build_product_recipe_item_payload(item: ProductRecipeItem, batch_size_kg: float, exchange_rate: float):
+    qty_kg_per_mt = safe_float(item.qty_kg_per_mt)
+    qty_ratio_ton = qty_kg_per_mt / 1000 if qty_kg_per_mt else 0.0
+    effective_unit_price_rm = (
+        safe_float(item.unit_price_rm_delivered)
+        if item.unit_price_rm_delivered is not None
+        else safe_float(item.unit_price_cfr) * exchange_rate
+        if item.unit_price_cfr is not None
+        else 0.0
+    )
+    assay_percent = safe_float(item.assay_percent) if item.assay_percent is not None else None
+    nutrient_contribution = (
+        (qty_kg_per_mt * assay_percent) / 1000
+        if assay_percent is not None
+        else 0.0
+    )
+    batch_qty_kg = qty_ratio_ton * batch_size_kg
+    cost_per_mt_rm = qty_ratio_ton * effective_unit_price_rm
+
+    return {
+        **item.to_dict(),
+        "qty_ratio_ton": qty_ratio_ton,
+        "effective_unit_price_rm": effective_unit_price_rm,
+        "batch_qty_kg": batch_qty_kg,
+        "cost_per_mt_rm": cost_per_mt_rm,
+        "nutrient_contribution": nutrient_contribution,
+    }
+
+
+def _build_product_recipe_payload(product: Product, recipe: ProductRecipe | None, current_user=None):
+    batch_size_kg = (
+        safe_float(recipe.batch_size_kg)
+        if recipe is not None and recipe.batch_size_kg is not None
+        else RECIPE_DEFAULT_BATCH_SIZE_KG
+    )
+    exchange_rate = (
+        safe_float(recipe.exchange_rate)
+        if recipe is not None and recipe.exchange_rate is not None
+        else RECIPE_DEFAULT_EXCHANGE_RATE
+    )
+
+    items = []
+    contribution_totals = defaultdict(float)
+    contribution_order = []
+
+    for item in recipe.items if recipe is not None else []:
+        payload = _build_product_recipe_item_payload(item, batch_size_kg, exchange_rate)
+        items.append(payload)
+        if payload["component_group"]:
+            if payload["component_group"] not in contribution_order:
+                contribution_order.append(payload["component_group"])
+            contribution_totals[payload["component_group"]] += payload["nutrient_contribution"]
+
+    totals = {
+        "item_count": len(items),
+        "total_qty_kg_per_mt": sum(item["qty_kg_per_mt"] for item in items),
+        "total_ratio_ton": sum(item["qty_ratio_ton"] for item in items),
+        "total_cost_per_mt_rm": sum(item["cost_per_mt_rm"] for item in items),
+        "total_batch_qty_kg": sum(item["batch_qty_kg"] for item in items),
+    }
+
+    return {
+        "id": recipe.id if recipe is not None else None,
+        "product_id": product.id,
+        "product": product.to_dict(),
+        "recipe_name": (
+            recipe.recipe_name
+            if recipe is not None and recipe.recipe_name
+            else product.description or product.part_code
+        ),
+        "batch_size_kg": batch_size_kg,
+        "exchange_rate": exchange_rate,
+        "notes": recipe.notes if recipe is not None else None,
+        "items": items,
+        "totals": totals,
+        "contribution_summary": [
+            {
+                "component_group": group,
+                "value": contribution_totals[group],
+            }
+            for group in contribution_order
+        ],
+        "cost_traffic": _build_recipe_cost_traffic_payload(
+            recipe,
+            totals["total_cost_per_mt_rm"],
+            current_user=current_user,
+        ),
+        "component_group_options": list(RECIPE_COMPONENT_GROUP_OPTIONS),
+    }
+
+
+def get_product_recipe(product_id: int, current_user=None):
+    product = _get_product_or_error(product_id)
+    return _build_product_recipe_payload(product, product.recipe, current_user=current_user)
+
+
+def _parse_recipe_item_payload(payload, row_number: int):
+    component_group = _normalize_text(payload.get("component_group"))
+    material_name = _normalize_text(payload.get("material_name"))
+    assay_percent = _parse_non_negative_float(
+        payload.get("assay_percent"),
+        f"items[{row_number}].assay_percent",
+        allow_null=True,
+    )
+    qty_value = payload.get("qty_kg_per_mt")
+    unit_price_rm_delivered = _parse_non_negative_float(
+        payload.get("unit_price_rm_delivered"),
+        f"items[{row_number}].unit_price_rm_delivered",
+        allow_null=True,
+    )
+    unit_price_cfr = _parse_non_negative_float(
+        payload.get("unit_price_cfr"),
+        f"items[{row_number}].unit_price_cfr",
+        allow_null=True,
+    )
+
+    is_blank_row = all(
+        value in (None, "")
+        for value in (
+            component_group,
+            material_name,
+            payload.get("assay_percent"),
+            qty_value,
+            payload.get("unit_price_rm_delivered"),
+            payload.get("unit_price_cfr"),
+        )
+    )
+    if is_blank_row:
+        return None
+
+    if not material_name:
+        raise ProductionServiceError(f"items[{row_number}].material_name is required")
+
+    qty_kg_per_mt = _parse_non_negative_float(
+        qty_value,
+        f"items[{row_number}].qty_kg_per_mt",
+        required=True,
+    )
+    if qty_kg_per_mt <= 0:
+        raise ProductionServiceError(f"items[{row_number}].qty_kg_per_mt must be greater than 0")
+
+    if assay_percent is not None and assay_percent > 100:
+        raise ProductionServiceError(f"items[{row_number}].assay_percent must be <= 100")
+
+    return ProductRecipeItem(
+        sort_order=row_number * 10,
+        component_group=component_group,
+        material_name=material_name,
+        assay_percent=assay_percent,
+        qty_kg_per_mt=qty_kg_per_mt,
+        unit_price_rm_delivered=unit_price_rm_delivered,
+        unit_price_cfr=unit_price_cfr,
+    )
+
+
+def save_product_recipe(product_id: int, payload, current_user=None):
+    product = _get_product_or_error(product_id)
+    recipe = product.recipe
+    if recipe is None:
+        recipe = ProductRecipe(product_id=product.id)
+        db.session.add(recipe)
+
+    recipe_name = _normalize_text(payload.get("recipe_name")) or product.description or product.part_code
+    batch_size_kg = _parse_non_negative_float(payload.get("batch_size_kg"), "batch_size_kg", required=True)
+    exchange_rate = _parse_non_negative_float(payload.get("exchange_rate"), "exchange_rate", required=True)
+    if batch_size_kg <= 0:
+        raise ProductionServiceError("batch_size_kg must be greater than 0")
+    if exchange_rate <= 0:
+        raise ProductionServiceError("exchange_rate must be greater than 0")
+
+    items_payload = payload.get("items")
+    if items_payload is None:
+        items_payload = []
+    if not isinstance(items_payload, list):
+        raise ProductionServiceError("items must be an array")
+
+    next_items = []
+    for index, item_payload in enumerate(items_payload, start=1):
+        if not isinstance(item_payload, dict):
+            raise ProductionServiceError(f"items[{index}] must be an object")
+        next_item = _parse_recipe_item_payload(item_payload, index)
+        if next_item is not None:
+            next_items.append(next_item)
+
+    recipe.recipe_name = recipe_name
+    recipe.batch_size_kg = batch_size_kg
+    recipe.exchange_rate = exchange_rate
+    recipe.notes = _normalize_text(payload.get("notes"))
+    recipe.items = next_items
+
+    db.session.commit()
+    return _build_product_recipe_payload(product, recipe, current_user=current_user)
+
+
+def set_product_recipe_cost_traffic(product_id: int, payload, current_user):
+    if not _can_manage_recipe_cost_traffic(current_user):
+        raise ProductionServiceError("Only Purchase department can set recipe cost traffic", 403)
+
+    if not isinstance(payload, dict):
+        raise ProductionServiceError("Request body must be an object")
+    if "threshold_rm" not in payload:
+        raise ProductionServiceError("threshold_rm is required; send null to clear")
+
+    product = _get_product_or_error(product_id)
+    recipe = product.recipe
+    if recipe is None:
+        recipe = ProductRecipe(
+            product_id=product.id,
+            recipe_name=product.description or product.part_code,
+            batch_size_kg=RECIPE_DEFAULT_BATCH_SIZE_KG,
+            exchange_rate=RECIPE_DEFAULT_EXCHANGE_RATE,
+        )
+        db.session.add(recipe)
+
+    recipe.cost_traffic_threshold_rm = _parse_non_negative_float(
+        payload.get("threshold_rm"),
+        "threshold_rm",
+        allow_null=True,
+    )
+
+    db.session.commit()
+    return _build_product_recipe_payload(product, recipe, current_user=current_user)
+
+
+def delete_product_recipe(product_id: int):
+    product = _get_product_or_error(product_id)
+    recipe = product.recipe
+    if recipe is None:
+        return
+    db.session.delete(recipe)
     db.session.commit()
 
 

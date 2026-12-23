@@ -7,12 +7,14 @@ import ManageMachinePage from './pages/production/ManageMachinePage'
 import MasterDataPage from './pages/production/MasterDataPage'
 import MonthlySummaryPage from './pages/production/MonthlySummaryPage'
 import PlantManagementPage from './pages/production/PlantManagementPage'
+import ProductRecipePage from './pages/production/ProductRecipePage'
+import UserManagement from './pages/system/UserManagement'
 import './App.css'
 
 const TOKEN_STORAGE_KEY = 'aci-access-token'
 const USER_STORAGE_KEY = 'aci-user'
 
-const navItems = [
+const baseNavItems = [
   { id: 'dashboard', label: 'Dashboard', icon: 'fa-solid fa-house' },
   { id: 'production-admin', label: 'Raw Data Admin', icon: 'fa-solid fa-industry' },
   { id: 'profile', label: 'Profile', icon: 'fa-solid fa-id-card' },
@@ -26,6 +28,7 @@ const productionTabs = [
   { id: 'monthly-summary', label: 'Monthly Summary' },
   { id: 'manage-machine', label: 'Manage Machine' },
   { id: 'master-data', label: 'Products' },
+  { id: 'product-recipe', label: 'Recipes' },
 ]
 
 function App() {
@@ -36,8 +39,9 @@ function App() {
   const [isBootstrapping, setIsBootstrapping] = useState(true)
   const [isProfileSaving, setIsProfileSaving] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
-  const [activeItem, setActiveItem] = useState(navItems[0].id)
+  const [activeItem, setActiveItem] = useState(baseNavItems[0].id)
   const [activeProductionTab, setActiveProductionTab] = useState(productionTabs[0].id)
+  const [selectedRecipeProductId, setSelectedRecipeProductId] = useState('')
   const [currentUser, setCurrentUser] = useState(null)
   const [profileMessage, setProfileMessage] = useState('')
   const [profileError, setProfileError] = useState('')
@@ -48,6 +52,15 @@ function App() {
     current_password: '',
     new_password: '',
   })
+  const isPrimaryAdmin = currentUser?.username === 'admin'
+  const navItems = isPrimaryAdmin
+    ? [
+        baseNavItems[0],
+        { id: 'user-control', label: 'User Control', icon: 'fa-solid fa-users-gear' },
+        baseNavItems[1],
+        baseNavItems[2],
+      ]
+    : baseNavItems
 
   const syncUserState = (user) => {
     setCurrentUser(user)
@@ -61,6 +74,12 @@ function App() {
     })
     window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
   }
+
+  useEffect(() => {
+    if (!isPrimaryAdmin && activeItem === 'user-control') {
+      setActiveItem(baseNavItems[0].id)
+    }
+  }, [activeItem, isPrimaryAdmin])
 
   useEffect(() => {
     const bootstrapSession = async () => {
@@ -149,7 +168,7 @@ function App() {
     setPassword('')
     setError('')
     setIsLoggedIn(false)
-    setActiveItem(navItems[0].id)
+    setActiveItem(baseNavItems[0].id)
     setActiveProductionTab(productionTabs[0].id)
     setProfileMessage('')
     setProfileError('')
@@ -333,6 +352,10 @@ function App() {
               <dd>{currentUser?.email || '-'}</dd>
             </div>
             <div>
+              <dt>Dept</dt>
+              <dd>{currentUser?.department || '-'}</dd>
+            </div>
+            <div>
               <dt>Admin</dt>
               <dd>{currentUser?.is_admin ? 'Yes' : 'No'}</dd>
             </div>
@@ -359,6 +382,16 @@ function App() {
               <i className="fa-solid fa-industry" aria-hidden="true" />
               <span>Raw Data Admin</span>
             </button>
+            {isPrimaryAdmin ? (
+              <button
+                className={`profile-launch-button ${activeItem === 'user-control' ? 'active' : ''}`}
+                type="button"
+                onClick={() => setActiveItem('user-control')}
+              >
+                <i className="fa-solid fa-users-gear" aria-hidden="true" />
+                <span>User Control</span>
+              </button>
+            ) : null}
           </div>
         </aside>
 
@@ -440,6 +473,10 @@ function App() {
               </button>
             </form>
           </section>
+        ) : activeItem === 'user-control' ? (
+          <section className="content-card production-module-shell">
+            <UserManagement currentUser={currentUser} onCurrentUserChange={syncUserState} />
+          </section>
         ) : activeItem === 'production-admin' ? (
           <section className="content-card production-module-shell">
             {/* <div className="card-heading">
@@ -469,7 +506,20 @@ function App() {
             {activeProductionTab === 'daily-breakdown' ? <DailyBreakdownPage /> : null}
             {activeProductionTab === 'monthly-summary' ? <MonthlySummaryPage /> : null}
             {activeProductionTab === 'manage-machine' ? <ManageMachinePage /> : null}
-            {activeProductionTab === 'master-data' ? <MasterDataPage /> : null}
+            {activeProductionTab === 'master-data' ? (
+              <MasterDataPage
+                onEditRecipe={(productId) => {
+                  setSelectedRecipeProductId(String(productId))
+                  setActiveProductionTab('product-recipe')
+                }}
+              />
+            ) : null}
+            {activeProductionTab === 'product-recipe' ? (
+              <ProductRecipePage
+                selectedProductId={selectedRecipeProductId}
+                onSelectedProductChange={setSelectedRecipeProductId}
+              />
+            ) : null}
           </section>
         ) : (
           <DashboardPage />

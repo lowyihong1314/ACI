@@ -6,12 +6,16 @@ from backend.services.production_service import (
     create_machine,
     create_plant,
     create_product,
+    delete_product_recipe,
     delete_machine,
     delete_plant,
     delete_product,
+    get_product_recipe,
     list_machines,
     list_plants,
     list_products,
+    save_product_recipe,
+    set_product_recipe_cost_traffic,
     update_machine,
     update_plant,
     update_product,
@@ -133,6 +137,51 @@ def put_product(product_id, current_user):
 @login_required
 def remove_product(product_id, current_user):
     return _service_response(lambda: delete_product(product_id), "Product deleted")
+
+
+@production_master_bp.get("/products/<int:product_id>/recipe")
+@login_required
+def get_product_recipe_detail(product_id, current_user):
+    try:
+        return jsonify({"item": get_product_recipe(product_id, current_user=current_user)})
+    except ProductionServiceError as exc:
+        return jsonify({"message": exc.message}), exc.status_code
+
+
+@production_master_bp.put("/products/<int:product_id>/recipe")
+@login_required
+def put_product_recipe_detail(product_id, current_user):
+    payload = request.get_json(silent=True) or {}
+    try:
+        return jsonify({
+            "message": "Product recipe saved",
+            "item": save_product_recipe(product_id, payload, current_user=current_user),
+        })
+    except ProductionServiceError as exc:
+        return jsonify({"message": exc.message}), exc.status_code
+
+
+@production_master_bp.put("/products/<int:product_id>/recipe/cost-traffic")
+@login_required
+def put_product_recipe_cost_traffic(product_id, current_user):
+    payload = request.get_json(silent=True) or {}
+    try:
+        return jsonify({
+            "message": "Recipe cost traffic updated",
+            "item": set_product_recipe_cost_traffic(product_id, payload, current_user),
+        })
+    except ProductionServiceError as exc:
+        return jsonify({"message": exc.message}), exc.status_code
+
+
+@production_master_bp.delete("/products/<int:product_id>/recipe")
+@login_required
+def delete_product_recipe_detail(product_id, current_user):
+    try:
+        delete_product_recipe(product_id)
+        return jsonify({"message": "Product recipe cleared"})
+    except ProductionServiceError as exc:
+        return jsonify({"message": exc.message}), exc.status_code
 
 
 @production_master_bp.get("/breakdown-reasons")

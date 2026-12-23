@@ -12,9 +12,9 @@ const defaultProductForm = {
   is_active: true,
 }
 
-const PAGE_SIZE = 25
+const PAGE_SIZE = 10
 
-export default function MasterDataPage() {
+export default function MasterDataPage({ onEditRecipe }) {
   const [plants, setPlants] = useState([])
   const [products, setProducts] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
@@ -192,6 +192,7 @@ export default function MasterDataPage() {
                     <th>Part Code</th>
                     <th>Description</th>
                     <th>Class</th>
+                    <th>Recipe</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -203,6 +204,7 @@ export default function MasterDataPage() {
                       <td>{item.part_code}</td>
                       <td>{item.description}</td>
                       <td>{item.product_class || '-'}</td>
+                      <td>{item.has_recipe ? 'Ready' : 'Empty'}</td>
                       <td className="action-cell">
                         <button
                           className="mini-button"
@@ -224,6 +226,13 @@ export default function MasterDataPage() {
                         <button
                           className="mini-button ghost-button"
                           type="button"
+                          onClick={() => onEditRecipe?.(item.id)}
+                        >
+                          Recipe
+                        </button>
+                        <button
+                          className="mini-button ghost-button"
+                          type="button"
                           onClick={() => handleDelete(item.id)}
                         >
                           Delete
@@ -233,7 +242,7 @@ export default function MasterDataPage() {
                   ))}
                   {!visibleProducts.length ? (
                     <tr>
-                      <td colSpan="6" className="empty-cell">
+                      <td colSpan="7" className="empty-cell">
                         No products match the current search.
                       </td>
                     </tr>
